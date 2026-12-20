@@ -43,6 +43,15 @@ jobs:
           rust-targets: x86_64-pc-windows-msvc
           cache-key-prefix: fork-build
 
+      # Upstream's lockfile has @tauri-apps/api 2.13 while the Rust `tauri` crate is 2.12,
+      # and `tauri build` refuses mismatched minor versions. Pin the JS API to the crate's
+      # minor version. Remove this step once upstream bumps the crate to match.
+      - name: Align Tauri JS API version with the Rust crate
+        shell: bash
+        run: |
+          sed -i 's#"@tauri-apps/api": "^2.12.0"#"@tauri-apps/api": "~2.12.0"#' package.json libs/core/package.json
+          grep -n '"@tauri-apps/api"' package.json libs/core/package.json
+
       - name: Install frontend dependencies & gen core lib
         run: npm install
 
