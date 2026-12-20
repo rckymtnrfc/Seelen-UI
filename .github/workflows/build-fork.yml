@@ -64,8 +64,11 @@ jobs:
           $bundlePath = "target/${{ env.TARGET }}/release/bundle"
           if (Test-Path $bundlePath) { Remove-Item -Path $bundlePath -Recurse -Force }
 
+      # Updater artifacts are skipped: they need the upstream updater pubkey and this
+      # self-built installer doesn't use Seelen's auto-update channel anyway.
       - name: Build and bundle installer
-        run: npx tauri build --ci --verbose --target ${{ env.TARGET }}
+        shell: bash
+        run: npx tauri build --ci --verbose --target "$TARGET" --config '{"bundle":{"createUpdaterArtifacts":false}}'
 
       - name: Upload installer
         uses: actions/upload-artifact@v4
