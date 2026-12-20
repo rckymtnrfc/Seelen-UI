@@ -42,6 +42,11 @@ pub struct ResolvedShortcut {
 pub struct SluShortcutsSettings {
     pub enabled: bool,
     pub shortcuts: HashMap<String, Vec<String>>,
+    /// When true, workspace switch shortcuts switch every monitor at once (like native
+    /// Windows virtual desktops) instead of only the monitor under the cursor.
+    /// Each monitor goes to the workspace at the same grid position as the target;
+    /// monitors without a workspace at that position stay where they are.
+    pub switch_all_monitors: bool,
 }
 
 impl Default for SluShortcutsSettings {
@@ -49,6 +54,7 @@ impl Default for SluShortcutsSettings {
         Self {
             enabled: true,
             shortcuts: HashMap::new(),
+            switch_all_monitors: false,
         }
     }
 }

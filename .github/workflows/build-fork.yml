@@ -1,0 +1,66 @@
+# Builds a self-signed Seelen UI installer (x64) for personal use on a fork.
+#
+# Required repository secrets (Settings > Secrets and variables > Actions):
+#   TAURI_SIGNING_PRIVATE_KEY           - private key from `npx tauri signer generate`
+#   TAURI_SIGNING_PRIVATE_KEY_PASSWORD  - the password you chose for that key
+#   SLU_INTEGRITY_PUBLIC_KEY            - the matching public key (contents of the .pub file)
+#
+# Output: the "seelen-ui-installer" artifact on the workflow run page.
+
+name: Build fork installer
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - feat/sync-workspaces-across-monitors
+
+jobs:
+  build:
+    runs-on: windows-2025
+    env:
+      TARGET: x86_64-pc-windows-msvc
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+      SLU_INTEGRITY_PUBLIC_KEY: ${{ secrets.SLU_INTEGRITY_PUBLIC_KEY }}
+    steps:
+      - name: Check secrets are set
+        shell: pwsh
+        run: |
+          $missing = @()
+          if (-not $env:TAURI_SIGNING_PRIVATE_KEY) { $missing += "TAURI_SIGNING_PRIVATE_KEY" }
+          if (-not $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD) { $missing += "TAURI_SIGNING_PRIVATE_KEY_PASSWORD" }
+          if (-not $env:SLU_INTEGRITY_PUBLIC_KEY) { $missing += "SLU_INTEGRITY_PUBLIC_KEY" }
+          if ($missing.Count -gt 0) {
+            Write-Error "Missing repository secrets: $($missing -join ', ')"
+            exit 1
+          }
+
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/setup
+        with:
+          rust-targets: x86_64-pc-windows-msvc
+          cache-key-prefix: fork-build
+
+      - name: Install frontend dependencies & gen core lib
+        run: npm install
+
+      - name: Build hook DLL
+        run: cargo build --release --target ${{ env.TARGET }} -p sluhk
+
+      - name: Clean old bundles from cache
+        shell: pwsh
+        run: |
+          $bundlePath = "target/${{ env.TARGET }}/release/bundle"
+          if (Test-Path $bundlePath) { Remove-Item -Path $bundlePath -Recurse -Force }
+
+      - name: Build and bundle installer
+        run: npx tauri build --ci --verbose --target ${{ env.TARGET }}
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: seelen-ui-installer
+          path: target/${{ env.TARGET }}/release/bundle/nsis/*-setup.exe
+          if-no-files-found: error

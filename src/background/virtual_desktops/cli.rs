@@ -3,8 +3,9 @@ pub use slu_ipc::commands::VirtualDesktopCli;
 use slu_ipc::commands::{Direction, DirectionOrIndex, VdCommand};
 
 use crate::{
-    error::Result,
+    error::{Result, ResultLogExt},
     platform::{cursor, monitor::Monitor, window::Window},
+    state::FULL_STATE,
     virtual_desktops::VdManager,
 };
 
@@ -69,6 +70,44 @@ fn target_workspace_id(
     }
 }
 
+/// Whether workspace switch shortcuts should move every monitor together.
+fn switch_all_monitors() -> bool {
+    FULL_STATE.load().settings.shortcuts.switch_all_monitors
+}
+
+/// Switches to the given workspace and, if enabled in settings, switches every other
+/// monitor to the workspace at the same grid position (row, column), mimicking native
+/// Windows virtual desktops. Monitors without a workspace at that position are left as is.
+///
+/// Switches run concurrently since each one waits for its own animation to finish.
+fn switch_to(vd: &VdManager, workspace_id: &WorkspaceId) -> Result<()> {
+    if !switch_all_monitors() {
+        return vd.switch_to_id(workspace_id);
+    }
+
+    let targets: Vec<WorkspaceId> = vd.monitors.with_lock(|monitors| {
+        let position = monitors
+            .values()
+            .find_map(|monitor| monitor.workspaces.position(workspace_id));
+
+        let Some((row, col)) = position else {
+            return vec![workspace_id.clone()];
+        };
+
+        monitors
+            .values()
+            .filter_map(|monitor| monitor.workspaces.get(row, col).map(|w| w.id.clone()))
+            .collect()
+    });
+
+    std::thread::scope(|scope| {
+        for target in &targets {
+            scope.spawn(move || vd.switch_to_id(target).log_error());
+        }
+    });
+    Ok(())
+}
+
 fn process_vd_command(cmd: VdCommand) -> Result<()> {
     let vd = VdManager::instance();
 
@@ -76,7 +115,7 @@ fn process_vd_command(cmd: VdCommand) -> Result<()> {
         VdCommand::SwitchTo { direction } => {
             let monitor_id = cursor_monitor_id()?;
             if let Some(target_workspace_id) = target_workspace_id(vd, &monitor_id, direction)? {
-                vd.switch_to_id(&target_workspace_id)?;
+                switch_to(vd, &target_workspace_id)?;
             }
         }
         VdCommand::SendTo { direction } => {
@@ -92,7 +131,7 @@ fn process_vd_command(cmd: VdCommand) -> Result<()> {
             if let Some(target_workspace_id) = target_workspace_id(vd, &monitor_id, direction)? {
                 vd.send_to(&focused_win, &target_workspace_id)?;
                 std::thread::sleep(std::time::Duration::from_millis(20));
-                vd.switch_to_id(&target_workspace_id)?;
+                switch_to(vd, &target_workspace_id)?;
             }
         }
         VdCommand::CreateNewWorkspace => {

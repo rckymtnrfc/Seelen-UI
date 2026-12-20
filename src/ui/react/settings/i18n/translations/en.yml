@@ -295,6 +295,11 @@ shortcuts:
     switch_workspace: Switch to Workspace {{0}}
   readonly_tooltip: This is a read-only shortcut
   reset: Reset to Defaults
+  switch_all_monitors: Switch all monitors together
+  switch_all_monitors_tooltip: >-
+    Workspace shortcuts switch every monitor at once, like Windows virtual
+    desktops. Monitors without a workspace at the same position stay where they
+    are.
 sides:
   bottom: Bottom
   left: Left

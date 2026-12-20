@@ -7,6 +7,7 @@ import {
   getShortcutsConfig,
   resetShortcuts,
   setShortcutsEnabled,
+  setSwitchAllMonitors,
   type ShortcutEntry,
   shortcutGroups,
   shortcutsError,
@@ -21,7 +22,7 @@ import { isWidgetEnabled } from "../resources/Widget/application.ts";
 import Compact from "antd/es/space/Compact";
 
 export function Shortcuts() {
-  const { enabled } = getShortcutsConfig();
+  const { enabled, switchAllMonitors } = getShortcutsConfig();
   const groups = shortcutGroups.value;
 
   const { t } = useTranslation();
@@ -56,6 +57,14 @@ export function Shortcuts() {
       </SettingsGroup>
 
       {/* Virtual Desktop */}
+      <SettingsGroup>
+        <SettingsOption
+          label={t("shortcuts.switch_all_monitors")}
+          tip={t("shortcuts.switch_all_monitors_tooltip")}
+          action={<Switch value={switchAllMonitors} onChange={setSwitchAllMonitors} />}
+        />
+      </SettingsGroup>
+
       <SettingsGroup>
         <SettingsSubGroup label={t("header.labels.virtual_desk")}>
           {groups.system.vdMain.map(mapEntry)}

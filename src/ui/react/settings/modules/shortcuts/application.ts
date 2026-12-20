@@ -59,6 +59,10 @@ export function setShortcutsEnabled(enabled: boolean) {
   settings.value = { ...settings.value, shortcuts: { ...settings.value.shortcuts, enabled } };
 }
 
+export function setSwitchAllMonitors(switchAllMonitors: boolean) {
+  settings.value = { ...settings.value, shortcuts: { ...settings.value.shortcuts, switchAllMonitors } };
+}
+
 export function updateShortcut(entry: ShortcutEntry, keys: string[]) {
   if (entry.widgetId) {
     const byWidget = settings.value.byWidget;
