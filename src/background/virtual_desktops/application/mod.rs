@@ -638,7 +638,13 @@ impl DesktopWorkspaceExt for DesktopWorkspace {
             let window = Window::from(id.handle);
             if window.is_window() && !window.is_minimized() {
                 let _ = MINIMIZED_BY_WORKSPACES.insert_sync(window.handle());
-                window.set_state(state).log_error();
+                // A busy app (e.g. in the middle of a long scan) would block the whole
+                // switch until it gets free, so don't wait for it.
+                if window.is_responsive() {
+                    window.set_state(state).log_error();
+                } else {
+                    window.set_state_async(state).log_error();
+                }
             }
         }
     }
@@ -659,8 +665,13 @@ impl DesktopWorkspaceExt for DesktopWorkspace {
                 // Push before set_state to avoid a race where Unminimized
                 // fires on the hook thread before this thread reaches the push.
                 RESTORED_EVENT_QUEUE.push(*addr);
-                // use the sync variant instead of async cuz it will keep the order of restoring
-                window.set_state(WindowState::Restored).log_error();
+                // use the sync variant instead of async cuz it will keep the order of restoring,
+                // except for busy apps that would block the whole switch until they get free.
+                if window.is_responsive() {
+                    window.set_state(WindowState::Restored).log_error();
+                } else {
+                    window.set_state_async(WindowState::Restored).log_error();
+                }
             }
             MINIMIZED_BY_WORKSPACES.remove_sync(addr);
 

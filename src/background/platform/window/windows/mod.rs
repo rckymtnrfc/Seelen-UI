@@ -147,6 +147,10 @@ impl NativeWindow {
         WindowsApi::is_iconic(self.0)
     }
 
+    pub fn is_responsive(&self) -> bool {
+        WindowsApi::is_responsive(self.0, 100)
+    }
+
     pub fn is_maximized(&self) -> bool {
         WindowsApi::is_zoomed(self.0)
     }

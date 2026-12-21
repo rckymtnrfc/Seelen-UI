@@ -9,8 +9,44 @@ use crate::{
     virtual_desktops::VdManager,
 };
 
+/// A command that waited longer than this for the previous ones to finish is dropped:
+/// when something blocks the switching for a while, the presses made meanwhile would
+/// otherwise all run at once when it frees up, flipping through workspaces in a burst.
+const STALE_COMMAND: std::time::Duration = std::time::Duration::from_millis(1500);
+
+type QueuedCommand = (std::time::Instant, VdCommand);
+
+/// Workspace commands run one at a time, in arrival order, on a dedicated thread, so a
+/// switch blocked by a busy app doesn't hold an async worker.
+static COMMAND_QUEUE: std::sync::LazyLock<std::sync::mpsc::Sender<QueuedCommand>> =
+    std::sync::LazyLock::new(|| {
+        let (tx, rx) = std::sync::mpsc::channel::<QueuedCommand>();
+        std::thread::Builder::new()
+            .name("vd-commands".into())
+            .spawn(move || {
+                for (received, cmd) in rx {
+                    let waited = received.elapsed();
+                    if waited > STALE_COMMAND {
+                        log::warn!(
+                            "Dropping workspace command that waited {}ms: {cmd:?}",
+                            waited.as_millis()
+                        );
+                        continue;
+                    }
+                    if let Err(err) = process_vd_command(cmd) {
+                        log::error!("Workspace command failed: {err:?}");
+                    }
+                }
+            })
+            .expect("Failed to spawn the workspace commands thread");
+        tx
+    });
+
 pub fn process(cmd: VirtualDesktopCli) -> Result<()> {
-    process_vd_command(cmd.subcommand)
+    COMMAND_QUEUE
+        .send((std::time::Instant::now(), cmd.subcommand))
+        .map_err(|_| "Workspace commands thread is not running")?;
+    Ok(())
 }
 
 /// Monitor targeted by cursor position, used by commands that don't act on a

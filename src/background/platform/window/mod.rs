@@ -156,6 +156,11 @@ impl Window {
         self.0.is_minimized()
     }
 
+    /// Whether the app owning the window is processing messages (not busy or hung).
+    pub fn is_responsive(&self) -> bool {
+        self.0.is_responsive()
+    }
+
     pub fn is_maximized(&self) -> bool {
         self.0.is_maximized()
     }

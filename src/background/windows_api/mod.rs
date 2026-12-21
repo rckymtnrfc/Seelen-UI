@@ -273,6 +273,27 @@ impl WindowsApi {
         unsafe { IsWindow(Some(hwnd)) }.into()
     }
 
+    /// Whether the window's thread answers a no-op message within `timeout_ms`.
+    /// A busy or hung app doesn't, and synchronous calls on its windows (like ShowWindow)
+    /// would block the caller until it gets free.
+    pub fn is_responsive(hwnd: HWND, timeout_ms: u32) -> bool {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            SMTO_ABORTIFHUNG, SMTO_BLOCK, SendMessageTimeoutW, WM_NULL,
+        };
+        let answered = unsafe {
+            SendMessageTimeoutW(
+                hwnd,
+                WM_NULL,
+                WPARAM(0),
+                LPARAM(0),
+                SMTO_ABORTIFHUNG | SMTO_BLOCK,
+                timeout_ms,
+                None,
+            )
+        };
+        answered.0 != 0
+    }
+
     pub fn is_window_visible(hwnd: HWND) -> bool {
         unsafe { IsWindowVisible(hwnd) }.into()
     }
