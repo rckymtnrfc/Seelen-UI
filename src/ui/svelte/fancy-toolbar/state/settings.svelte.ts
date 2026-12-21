@@ -10,11 +10,26 @@ import { rootEffectAsync } from "libs/ui/svelte/utils/RootEffect.svelte.ts";
 
 let isWidgetReady = $state(false);
 
+// Scale the webview actually renders at. Usually the monitor's scale factor, but they can differ
+// (e.g. on remote desktop sessions), and sizing the window/reserved area with a different scale
+// than the content leaves a transparent strip between the toolbar and maximized windows.
+let renderScale = $state(globalThis.devicePixelRatio || 1);
+function watchRenderScale() {
+  const query = globalThis.matchMedia(`(resolution: ${globalThis.devicePixelRatio}dppx)`);
+  query.addEventListener(
+    "change",
+    () => {
+      renderScale = globalThis.devicePixelRatio || 1;
+      watchRenderScale();
+    },
+    { once: true },
+  );
+}
+watchRenderScale();
+
 const widgetRect = $derived.by(() => {
   const { itemSize, margin, padding } = settingsState;
-  const height = Math.round(
-    (itemSize + padding * 2 + margin * 2) * systemState.currentMonitor.scaleFactor,
-  );
+  const height = Math.round((itemSize + padding * 2 + margin * 2) * renderScale);
   const rect = { ...systemState.currentMonitor.rect };
 
   if (settingsState.position === FancyToolbarSide.Top) {
