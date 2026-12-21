@@ -144,7 +144,7 @@ export const SeelenWegSettings = () => {
           <SettingsOption>
             <div>{t("weg.items.temporal_visibility.label")}</div>
             <Select
-              style={{ width: "120px" }}
+              style={{ width: "170px" }}
               value={settings.temporalItemsVisibility}
               options={[
                 { value: "All", label: t("weg.items.temporal_visibility.all") },
@@ -155,6 +155,10 @@ export const SeelenWegSettings = () => {
                 {
                   value: "OnWorkspace",
                   label: t("weg.items.temporal_visibility.on_workspace"),
+                },
+                {
+                  value: "OnActiveWorkspaces",
+                  label: t("weg.items.temporal_visibility.on_active_workspaces"),
                 },
               ]}
               onChange={(value) => patchWegConfig({ temporalItemsVisibility: value })}

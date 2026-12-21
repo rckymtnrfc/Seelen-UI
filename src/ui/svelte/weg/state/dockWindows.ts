@@ -17,6 +17,9 @@ export function selectDockWindows<W extends { id: WindowIdentity; monitor: strin
         windows.filter((w) => w.monitor === monitorId),
         virtualDesktops,
       );
+    case WegTemporalItemsVisibility.OnActiveWorkspaces:
+      // the active workspace of every monitor
+      return windowsOnActiveWorkspaces(windows, virtualDesktops);
     default:
       return windows;
   }

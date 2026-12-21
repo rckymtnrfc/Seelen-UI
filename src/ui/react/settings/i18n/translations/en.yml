@@ -424,6 +424,7 @@ weg:
       label: Unpinned Items Visibility
       on_monitor: On Monitor
       on_workspace: On Workspace
+      on_active_workspaces: All Active Workspaces
   label: Dock/Taskbar
   margin: Margin
   mode:

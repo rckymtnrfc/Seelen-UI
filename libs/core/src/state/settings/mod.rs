@@ -113,6 +113,9 @@ pub enum WegTemporalItemsVisibility {
     OnMonitor,
     /// only windows on the active workspace of the dock's monitor (plus pinned windows)
     OnWorkspace,
+    /// windows on the active workspace of every monitor (plus pinned windows), so each dock
+    /// lists everything currently on screen
+    OnActiveWorkspaces,
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

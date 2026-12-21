@@ -64,3 +64,8 @@ test("OnWorkspace keeps pinned windows of the dock's monitor only", () => {
   const result = selectDockWindows(windows, WegTemporalItemsVisibility.OnWorkspace, "monitor-a", pinned);
   assert.deepEqual(ids(result), ["1", "2"]);
 });
+
+test("OnActiveWorkspaces shows the active workspace windows of every monitor", () => {
+  const result = selectDockWindows(windows, WegTemporalItemsVisibility.OnActiveWorkspaces, "monitor-a", vd);
+  assert.deepEqual(ids(result), ["1", "3"]);
+});
