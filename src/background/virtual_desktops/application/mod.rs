@@ -353,6 +353,96 @@ impl VdManager {
         Ok(())
     }
 
+    /// Switches several monitors at once, as a single operation: one lock, one switching
+    /// event, every previous workspace hidden before any target is restored, and only the
+    /// `focus_target` workspace takes the focus. Used by "switch all monitors together", so
+    /// switches on different monitors can't interleave with each other.
+    ///
+    /// Workspaces already active, or no longer existing, are skipped.
+    pub fn switch_many(
+        &self,
+        workspace_ids: &[WorkspaceId],
+        focus_target: &WorkspaceId,
+    ) -> Result<()> {
+        let targets: Vec<(MonitorId, WorkspaceId)> = workspace_ids
+            .iter()
+            .filter_map(|id| Some((self.get_monitor_of_workspace(id)?, id.clone())))
+            .collect();
+
+        let switched = self.monitors.with_lock(|monitors| -> Result<bool> {
+            // (monitor, previous, target) for monitors that actually change
+            let mut changes = Vec::new();
+            for (monitor_id, workspace_id) in &targets {
+                let Some(monitor) = monitors.get(monitor_id) else {
+                    continue;
+                };
+                if monitor.active_workspace_id() == workspace_id
+                    || !monitor.workspaces.contains(workspace_id)
+                {
+                    continue;
+                }
+                changes.push((
+                    monitor_id.clone(),
+                    monitor.active_workspace_id().clone(),
+                    workspace_id.clone(),
+                ));
+            }
+
+            if changes.is_empty() {
+                return Ok(false);
+            }
+
+            let snapshot = monitors.clone();
+            for (monitor_id, _, target) in &changes {
+                if let Some(monitor) = monitors.get_mut(monitor_id) {
+                    monitor.set_active_workspace(target)?;
+                }
+            }
+
+            self.switching.fetch_add(1, Ordering::SeqCst);
+            Self::send(VirtualDesktopEvent::SwitchingDesktop(VirtualDesktops {
+                monitors: snapshot,
+                pinned: self.pinned.to_vec(),
+                switching: true,
+            }));
+
+            // Hide everything first, so no restore of one monitor overlaps a hide of another.
+            for (monitor_id, previous, _) in &changes {
+                if let Some(previous) = monitors
+                    .get(monitor_id)
+                    .and_then(|m| m.workspaces.get_by_id(previous))
+                {
+                    previous.hide(false);
+                }
+            }
+
+            // Restore the focused workspace last, so it keeps the focus.
+            let mut ordered: Vec<_> = changes.iter().collect();
+            ordered.sort_by_key(|(_, _, target)| target == focus_target);
+            for (monitor_id, _, target) in ordered {
+                if let Some(monitor) = monitors.get(monitor_id) {
+                    monitor
+                        .active_workspace()
+                        .restore_with_focus(target == focus_target);
+                }
+                log::trace!("Switched to workspace {target} on monitor {monitor_id}");
+                Self::send(VirtualDesktopEvent::DesktopChanged {
+                    monitor: monitor_id.clone(),
+                    workspace: target.clone(),
+                });
+            }
+            Ok(true)
+        })?;
+
+        if switched {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            if self.switching.fetch_sub(1, Ordering::SeqCst) == 1 {
+                Self::send(VirtualDesktopEvent::SwitchingFinished);
+            }
+        }
+        Ok(())
+    }
+
     /// Send a window to a specific workspace
     pub fn send_to(&self, window: &Window, workspace_id: &WorkspaceId) -> Result<()> {
         let window_id = window.handle();
@@ -529,7 +619,12 @@ impl VdManager {
 
 trait DesktopWorkspaceExt {
     fn hide(&self, force: bool);
-    fn restore(&self);
+    fn restore(&self) {
+        self.restore_with_focus(true);
+    }
+    /// Restores the windows hidden by the workspace system; when `focus` is true the
+    /// top window of the workspace ends focused.
+    fn restore_with_focus(&self, focus: bool);
 }
 
 impl DesktopWorkspaceExt for DesktopWorkspace {
@@ -548,7 +643,7 @@ impl DesktopWorkspaceExt for DesktopWorkspace {
         }
     }
 
-    fn restore(&self) {
+    fn restore_with_focus(&self, focus: bool) {
         let len = self.windows.len();
         for (idx, id) in self.windows.iter().enumerate() {
             let addr = &id.handle;
@@ -570,7 +665,7 @@ impl DesktopWorkspaceExt for DesktopWorkspace {
             MINIMIZED_BY_WORKSPACES.remove_sync(addr);
 
             // ensure correct focus
-            if idx == len - 1 {
+            if focus && idx == len - 1 {
                 window.focus().log_error();
             }
         }

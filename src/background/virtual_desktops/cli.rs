@@ -3,7 +3,7 @@ pub use slu_ipc::commands::VirtualDesktopCli;
 use slu_ipc::commands::{Direction, DirectionOrIndex, VdCommand};
 
 use crate::{
-    error::{Result, ResultLogExt},
+    error::Result,
     platform::{cursor, monitor::Monitor, window::Window},
     state::FULL_STATE,
     virtual_desktops::VdManager,
@@ -79,7 +79,7 @@ fn switch_all_monitors() -> bool {
 /// monitor to the workspace at the same grid position (row, column), mimicking native
 /// Windows virtual desktops. Monitors without a workspace at that position are left as is.
 ///
-/// Switches run concurrently since each one waits for its own animation to finish.
+/// All monitors are switched as one operation, so they can't interleave with each other.
 fn switch_to(vd: &VdManager, workspace_id: &WorkspaceId) -> Result<()> {
     if !switch_all_monitors() {
         return vd.switch_to_id(workspace_id);
@@ -100,12 +100,7 @@ fn switch_to(vd: &VdManager, workspace_id: &WorkspaceId) -> Result<()> {
             .collect()
     });
 
-    std::thread::scope(|scope| {
-        for target in &targets {
-            scope.spawn(move || vd.switch_to_id(target).log_error());
-        }
-    });
-    Ok(())
+    vd.switch_many(&targets, workspace_id)
 }
 
 fn process_vd_command(cmd: VdCommand) -> Result<()> {
