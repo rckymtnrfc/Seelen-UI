@@ -27,9 +27,29 @@ function watchRenderScale() {
 }
 watchRenderScale();
 
+// Height of the toolbar as actually rendered (bar + margins), in CSS px. Themes can make the bar
+// shorter or taller than the size computed from the settings, and the window and the reserved
+// screen area must match what's drawn, or a transparent gap is left above maximized windows.
+let renderedHeight = $state(0);
+function watchRenderedHeight() {
+  const root = document.getElementById("root");
+  if (!root) {
+    requestAnimationFrame(watchRenderedHeight);
+    return;
+  }
+  const observer = new ResizeObserver(() => {
+    renderedHeight = root.offsetHeight;
+  });
+  observer.observe(root);
+}
+watchRenderedHeight();
+
 const widgetRect = $derived.by(() => {
   const { itemSize, margin, padding } = settingsState;
-  const height = Math.round((itemSize + padding * 2 + margin * 2) * renderScale);
+  const fromSettings = itemSize + padding * 2 + margin * 2;
+  // 0 until the bar is first rendered
+  const cssHeight = renderedHeight > 0 ? renderedHeight : fromSettings;
+  const height = Math.round(cssHeight * renderScale);
   const rect = { ...systemState.currentMonitor.rect };
 
   if (settingsState.position === FancyToolbarSide.Top) {
