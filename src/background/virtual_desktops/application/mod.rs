@@ -104,7 +104,9 @@ impl VdManager {
             for row in monitor.workspaces.rows() {
                 for workspace in row {
                     if &workspace.id == monitor.active_workspace_id() {
-                        workspace.restore();
+                        if let Some(top) = workspace.restore() {
+                            focus_in_background(top);
+                        }
                     } else {
                         // allow resume workspaces correctly on change
                         for id in &workspace.windows {
@@ -302,45 +304,50 @@ impl VdManager {
             .get_monitor_of_workspace(workspace_id)
             .ok_or("Workspace not found")?;
 
-        let switched = self.monitors.with_lock(|monitors| -> Result<bool> {
-            {
-                let monitor = monitors.get(&monitor_id).ok_or("Monitor not found")?;
-                if monitor.active_workspace_id() == workspace_id {
-                    log::trace!("Already on workspace {workspace_id} on monitor {monitor_id}");
-                    return Ok(false);
+        let switched = self
+            .monitors
+            .with_lock(|monitors| -> Result<Option<Option<Window>>> {
+                {
+                    let monitor = monitors.get(&monitor_id).ok_or("Monitor not found")?;
+                    if monitor.active_workspace_id() == workspace_id {
+                        log::trace!("Already on workspace {workspace_id} on monitor {monitor_id}");
+                        return Ok(None);
+                    }
                 }
+
+                // snapshot of the state before switching, sent along the switching event
+                let snapshot = monitors.clone();
+
+                let monitor = monitors.get_mut(&monitor_id).ok_or("Monitor not found")?;
+                let previous_id = monitor.active_workspace_id().clone();
+                // Set the new active workspace before any side effect, so if it fails
+                // (e.g. destroyed meanwhile) nothing got hidden and `switching` is untouched.
+                monitor.set_active_workspace(workspace_id)?;
+
+                self.switching.fetch_add(1, Ordering::SeqCst);
+                Self::send(VirtualDesktopEvent::SwitchingDesktop(VirtualDesktops {
+                    monitors: snapshot,
+                    pinned: self.pinned.to_vec(),
+                    switching: true,
+                }));
+
+                if let Some(previous) = monitor.workspaces.get_by_id(&previous_id) {
+                    previous.hide(false);
+                }
+                let to_focus = monitor.active_workspace().restore();
+
+                log::trace!("Switched to workspace {workspace_id} on monitor {monitor_id}");
+                Self::send(VirtualDesktopEvent::DesktopChanged {
+                    monitor: monitor_id.clone(),
+                    workspace: workspace_id.clone(),
+                });
+                Ok(Some(to_focus))
+            })?;
+
+        if let Some(to_focus) = switched {
+            if let Some(window) = to_focus {
+                focus_in_background(window);
             }
-
-            // snapshot of the state before switching, sent along the switching event
-            let snapshot = monitors.clone();
-
-            let monitor = monitors.get_mut(&monitor_id).ok_or("Monitor not found")?;
-            let previous_id = monitor.active_workspace_id().clone();
-            // Set the new active workspace before any side effect, so if it fails
-            // (e.g. destroyed meanwhile) nothing got hidden and `switching` is untouched.
-            monitor.set_active_workspace(workspace_id)?;
-
-            self.switching.fetch_add(1, Ordering::SeqCst);
-            Self::send(VirtualDesktopEvent::SwitchingDesktop(VirtualDesktops {
-                monitors: snapshot,
-                pinned: self.pinned.to_vec(),
-                switching: true,
-            }));
-
-            if let Some(previous) = monitor.workspaces.get_by_id(&previous_id) {
-                previous.hide(false);
-            }
-            monitor.active_workspace().restore();
-
-            log::trace!("Switched to workspace {workspace_id} on monitor {monitor_id}");
-            Self::send(VirtualDesktopEvent::DesktopChanged {
-                monitor: monitor_id.clone(),
-                workspace: workspace_id.clone(),
-            });
-            Ok(true)
-        })?;
-
-        if switched {
             std::thread::sleep(std::time::Duration::from_millis(300));
             // Only the switch that brings the counter back to 0 is done switching;
             // if it's still > 0, another concurrent switch is still in flight and
@@ -369,72 +376,79 @@ impl VdManager {
             .filter_map(|id| Some((self.get_monitor_of_workspace(id)?, id.clone())))
             .collect();
 
-        let switched = self.monitors.with_lock(|monitors| -> Result<bool> {
-            // (monitor, previous, target) for monitors that actually change
-            let mut changes = Vec::new();
-            for (monitor_id, workspace_id) in &targets {
-                let Some(monitor) = monitors.get(monitor_id) else {
-                    continue;
-                };
-                if monitor.active_workspace_id() == workspace_id
-                    || !monitor.workspaces.contains(workspace_id)
-                {
-                    continue;
+        let switched = self
+            .monitors
+            .with_lock(|monitors| -> Result<Option<Option<Window>>> {
+                // (monitor, previous, target) for monitors that actually change
+                let mut changes = Vec::new();
+                for (monitor_id, workspace_id) in &targets {
+                    let Some(monitor) = monitors.get(monitor_id) else {
+                        continue;
+                    };
+                    if monitor.active_workspace_id() == workspace_id
+                        || !monitor.workspaces.contains(workspace_id)
+                    {
+                        continue;
+                    }
+                    changes.push((
+                        monitor_id.clone(),
+                        monitor.active_workspace_id().clone(),
+                        workspace_id.clone(),
+                    ));
                 }
-                changes.push((
-                    monitor_id.clone(),
-                    monitor.active_workspace_id().clone(),
-                    workspace_id.clone(),
-                ));
-            }
 
-            if changes.is_empty() {
-                return Ok(false);
-            }
-
-            let snapshot = monitors.clone();
-            for (monitor_id, _, target) in &changes {
-                if let Some(monitor) = monitors.get_mut(monitor_id) {
-                    monitor.set_active_workspace(target)?;
+                if changes.is_empty() {
+                    return Ok(None);
                 }
-            }
 
-            self.switching.fetch_add(1, Ordering::SeqCst);
-            Self::send(VirtualDesktopEvent::SwitchingDesktop(VirtualDesktops {
-                monitors: snapshot,
-                pinned: self.pinned.to_vec(),
-                switching: true,
-            }));
-
-            // Hide everything first, so no restore of one monitor overlaps a hide of another.
-            for (monitor_id, previous, _) in &changes {
-                if let Some(previous) = monitors
-                    .get(monitor_id)
-                    .and_then(|m| m.workspaces.get_by_id(previous))
-                {
-                    previous.hide(false);
+                let snapshot = monitors.clone();
+                for (monitor_id, _, target) in &changes {
+                    if let Some(monitor) = monitors.get_mut(monitor_id) {
+                        monitor.set_active_workspace(target)?;
+                    }
                 }
-            }
 
-            // Restore the focused workspace last, so it keeps the focus.
-            let mut ordered: Vec<_> = changes.iter().collect();
-            ordered.sort_by_key(|(_, _, target)| target == focus_target);
-            for (monitor_id, _, target) in ordered {
-                if let Some(monitor) = monitors.get(monitor_id) {
-                    monitor
-                        .active_workspace()
-                        .restore_with_focus(target == focus_target);
+                self.switching.fetch_add(1, Ordering::SeqCst);
+                Self::send(VirtualDesktopEvent::SwitchingDesktop(VirtualDesktops {
+                    monitors: snapshot,
+                    pinned: self.pinned.to_vec(),
+                    switching: true,
+                }));
+
+                // Hide everything first, so no restore of one monitor overlaps a hide of another.
+                for (monitor_id, previous, _) in &changes {
+                    if let Some(previous) = monitors
+                        .get(monitor_id)
+                        .and_then(|m| m.workspaces.get_by_id(previous))
+                    {
+                        previous.hide(false);
+                    }
                 }
-                log::trace!("Switched to workspace {target} on monitor {monitor_id}");
-                Self::send(VirtualDesktopEvent::DesktopChanged {
-                    monitor: monitor_id.clone(),
-                    workspace: target.clone(),
-                });
-            }
-            Ok(true)
-        })?;
 
-        if switched {
+                // Restore the focused workspace last, so it ends on top.
+                let mut ordered: Vec<_> = changes.iter().collect();
+                ordered.sort_by_key(|(_, _, target)| target == focus_target);
+                let mut to_focus = None;
+                for (monitor_id, _, target) in ordered {
+                    if let Some(monitor) = monitors.get(monitor_id) {
+                        let top = monitor.active_workspace().restore();
+                        if target == focus_target {
+                            to_focus = top;
+                        }
+                    }
+                    log::trace!("Switched to workspace {target} on monitor {monitor_id}");
+                    Self::send(VirtualDesktopEvent::DesktopChanged {
+                        monitor: monitor_id.clone(),
+                        workspace: target.clone(),
+                    });
+                }
+                Ok(Some(to_focus))
+            })?;
+
+        if let Some(to_focus) = switched {
+            if let Some(window) = to_focus {
+                focus_in_background(window);
+            }
             std::thread::sleep(std::time::Duration::from_millis(300));
             if self.switching.fetch_sub(1, Ordering::SeqCst) == 1 {
                 Self::send(VirtualDesktopEvent::SwitchingFinished);
@@ -577,8 +591,10 @@ impl VdManager {
                 let active_changed = active.id != previous_active;
                 // Windows that landed on the active workspace coming from a hidden one
                 // are still minimized, and if the active changed its own windows too.
-                if active_changed || moved_windows.iter().any(|(_, target)| target == &active.id) {
-                    active.restore();
+                if (active_changed || moved_windows.iter().any(|(_, target)| target == &active.id))
+                    && let Some(top) = active.restore()
+                {
+                    focus_in_background(top);
                 }
 
                 let new_active = active_changed.then(|| active.id.clone());
@@ -619,12 +635,10 @@ impl VdManager {
 
 trait DesktopWorkspaceExt {
     fn hide(&self, force: bool);
-    fn restore(&self) {
-        self.restore_with_focus(true);
-    }
-    /// Restores the windows hidden by the workspace system; when `focus` is true the
-    /// top window of the workspace ends focused.
-    fn restore_with_focus(&self, focus: bool);
+    /// Restores the windows hidden by the workspace system and returns the top window of the
+    /// workspace, which should take the focus. The focus is left to the caller so it can be
+    /// given outside of any lock (see [`focus_in_background`]).
+    fn restore(&self) -> Option<Window>;
 }
 
 impl DesktopWorkspaceExt for DesktopWorkspace {
@@ -649,9 +663,9 @@ impl DesktopWorkspaceExt for DesktopWorkspace {
         }
     }
 
-    fn restore_with_focus(&self, focus: bool) {
-        let len = self.windows.len();
-        for (idx, id) in self.windows.iter().enumerate() {
+    fn restore(&self) -> Option<Window> {
+        let mut top = None;
+        for id in &self.windows {
             let addr = &id.handle;
             let window = Window::from(*addr);
             let is_minimized = window.is_minimized();
@@ -674,12 +688,9 @@ impl DesktopWorkspaceExt for DesktopWorkspace {
                 }
             }
             MINIMIZED_BY_WORKSPACES.remove_sync(addr);
-
-            // ensure correct focus
-            if focus && idx == len - 1 {
-                window.focus().log_error();
-            }
+            top = Some(window);
         }
+        top
     }
 }
 
@@ -854,4 +865,29 @@ fn refresh_stored_identity(stored: &WindowIdentity) -> Option<WindowIdentity> {
     let current = window.id();
     let is_same = stored.is_handle_only() || &current == stored;
     (is_same && window.is_interactable_and_not_hidden()).then_some(current)
+}
+
+/// Gives the focus to `window` on a separate thread, never while holding a lock.
+///
+/// Focusing can block for as long as an app is busy: Windows makes Seelen wait on the app that
+/// currently has the focus (and on the target) to hand it over. Done under the workspaces lock,
+/// a busy app froze every part of Seelen that reads the workspaces until it got free. Busy apps
+/// are skipped altogether: the switch already happened, only the focus is not moved.
+fn focus_in_background(window: Window) {
+    let spawned = std::thread::Builder::new()
+        .name("vd-focus".into())
+        .spawn(move || {
+            if !window.is_window() {
+                return;
+            }
+            let foreground = Window::get_foregrounded();
+            if !window.is_responsive() || (foreground.is_window() && !foreground.is_responsive()) {
+                log::debug!("Not moving the focus to {window}: an app is not responding");
+                return;
+            }
+            window.focus().log_error();
+        });
+    if let Err(err) = spawned {
+        log::error!("Failed to spawn the focus thread: {err}");
+    }
 }
